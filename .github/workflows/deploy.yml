@@ -1,0 +1,84 @@
+name: Deploy to GitHub Pages
+
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  pages: write
+  id-token: write
+
+concurrency:
+  group: pages
+  cancel-in-progress: false
+
+env:
+  GODOT_VERSION: "4.6.3"
+
+jobs:
+  build:
+    name: Exportar para Web
+    runs-on: ubuntu-latest
+    steps:
+      - name: Baixar o repositório
+        uses: actions/checkout@v7
+
+      - name: Cache da Godot
+        id: cache-godot
+        uses: actions/cache@v6
+        with:
+          path: |
+            ~/godot
+            ~/.local/share/godot/export_templates
+          key: godot-web-${{ runner.os }}-${{ env.GODOT_VERSION }}
+
+      - name: Instalar a Godot e os templates de exportação
+        if: steps.cache-godot.outputs.cache-hit != 'true'
+        run: |
+          base="https://github.com/godotengine/godot/releases/download/${GODOT_VERSION}-stable"
+          editor="Godot_v${GODOT_VERSION}-stable_linux.x86_64"
+          templates="$HOME/.local/share/godot/export_templates/${GODOT_VERSION}.stable"
+
+          wget -q "$base/$editor.zip" -O editor.zip
+          wget -q "$base/Godot_v${GODOT_VERSION}-stable_export_templates.tpz" -O templates.tpz
+
+          mkdir -p "$HOME/godot" "$templates"
+          unzip -q editor.zip -d "$HOME/godot"
+          mv "$HOME/godot/$editor" "$HOME/godot/godot"
+          # Só os templates web, para o cache ficar pequeno
+          unzip -q -j templates.tpz 'templates/web_*' 'templates/version.txt' -d "$templates"
+          rm editor.zip templates.tpz
+
+      - name: Importar os recursos
+        run: $HOME/godot/godot --headless --import
+
+      - name: Exportar o jogo
+        run: |
+          mkdir -p build/web
+          $HOME/godot/godot --headless --export-release "Web" build/web/index.html
+          # A Godot pode terminar sem erro mesmo sem gerar o jogo
+          test -s build/web/index.html
+          test -s build/web/index.wasm
+          test -s build/web/index.pck
+
+      - name: Configurar o GitHub Pages
+        uses: actions/configure-pages@v6
+
+      - name: Enviar o artefato
+        uses: actions/upload-pages-artifact@v5
+        with:
+          path: build/web
+
+  deploy:
+    name: Publicar
+    needs: build
+    runs-on: ubuntu-latest
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    steps:
+      - name: Publicar no GitHub Pages
+        id: deployment
+        uses: actions/deploy-pages@v5
